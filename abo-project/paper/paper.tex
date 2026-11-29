@@ -1,0 +1,278 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs,graphicx,amsmath,amssymb,hyperref,caption,float,url,array,multirow,subcaption}
+\usepackage{adjustbox}
+\usepackage{algorithm}\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\setlength{\parskip}{3pt}\renewcommand{\arraystretch}{1.08}
+\captionsetup{font=small,labelfont=bf}
+\title{IABO: African Buffalo Optimization with Adaptive Leader-Guided Contraction and L\'evy Escape --- Benchmark and Engineering Evaluation}
+\author{Pouria Karimi\\ \small National Skills University (Bahonar), Iran\\ \small Course: Artificial Intelligence --- Instructor: Ms.\ Jokar}
+\date{November 2026}
+\begin{document}\maketitle
+\begin{abstract}
+African Buffalo Optimization (ABO) has been applied to numerical, routing, control, energy, classification and cutting-stock problems. In the sources we reviewed, ABO is compared with few competitors, and no ablation or parameter-sensitivity analysis of an ABO variant was found. This report re-implements ABO from its published equations and evaluates IABO, a combination of four components added to ABO: an adaptive leader-guided contraction with time-varying weights, opposition-based initialisation (OBL), greedy selection and a L\'evy-flight escape. The contraction has the form of the encircling move of GWO and WOA with ABO's herd best and personal best as leaders, and L\'evy flights were already used in ABO by Igiri et al.\ (CLABO); the report claims the combination and its evaluation, not the components.
+Dividing by $\lambda=0.5$ in ABO's position update gives an F1 mean error of $5.6\times10^{4}$, and multiplying by $\lambda$ gives $3.1\times10^{2}$, which rises to $4.8\times10^{3}$ when the optimum is shifted. IABO, ABO, PSO, GWO, WOA and HHO were run 30 times each with 15\,000 evaluations on 13 standard and 13 shifted functions ($D=30$), 5 rotated functions, six shifted functions at $D=10,50,100$, and three engineering design problems. IABO had a significantly lower mean error than ABO on all 31 benchmark instances (Wilcoxon rank-sum, Holm correction, $p<0.05$). The average Friedman rank over the 31 instances was 2.24 for IABO, 2.85 for GWO, 3.13 for PSO, 3.19 for HHO, 4.32 for WOA and 5.26 for ABO; the Holm-adjusted signed-rank $p$-values of IABO against the other five methods lie between $5\times10^{-9}$ and $0.018$. On the 13 standard functions alone IABO ranked fourth (3.27; HHO 1.85, WOA 2.23, GWO 2.96), at $D=10$ PSO ranked ahead of IABO (1.50 vs.\ 2.00), and on the engineering problems GWO had the lowest mean on all three, without a significant difference to IABO. In the ablation, removing the adaptive contraction or the L\'evy escape worsened the results (pooled Holm $p=0.0014$ and $0.0006$); removing OBL ($p=0.62$) or greedy selection ($p=0.069$) did not. Code and raw results are released with the report.
+\end{abstract}
+\noindent\textbf{Keywords:} metaheuristics; swarm intelligence; African buffalo optimization; exploration--exploitation; benchmark functions; statistical comparison; engineering design.
+
+\section{Introduction}
+Many problems in engineering, science and management can be written as the search for the best element of a set of feasible solutions,
+\begin{equation}\label{eq:opt}
+\min_{x\in\Omega\subset\mathbb{R}^D} f(x)\quad \text{s.t.}\quad g_j(x)\le 0,\; j=1,\dots,J,
+\end{equation}
+where the objective $f$ may be non-linear, multimodal, discontinuous, noisy or only available through a simulation. Exact methods can be used on small or well-structured instances, but their cost grows quickly with the number of variables and constraints and many of them require derivatives. Metaheuristics, in particular population-based swarm intelligence methods such as particle swarm optimisation (PSO) \cite{kennedy1995}, the grey wolf optimiser (GWO) \cite{gwo2014}, the whale optimisation algorithm (WOA) \cite{woa2016} and Harris hawks optimisation (HHO) \cite{hho2019}, search the space with a group of interacting agents and use only objective values. They do not guarantee the global optimum, but they have found good solutions in many applications with a fixed number of evaluations.
+
+African Buffalo Optimization (ABO) was proposed by Odili, Kahar and Anwar in 2015 \cite{odili2015abo} and is inspired by the herd behaviour of African buffalos and their two alarm calls (the \emph{maaa} call, which asks the herd to stay and exploit the current area, and the \emph{waaa} call, which asks it to move on and explore). The idea has since been used for numerical optimisation \cite{odili2015num,odili2015new}, the travelling salesman problem \cite{odili2016tsp,odili2017comp,odili2021atsp}, PID controller tuning \cite{odili2017pid}, battery storage placement \cite{singh2020}, collision avoidance \cite{odili2020fish}, neural-network training \cite{alweshah2022}, wireless sensor networks \cite{bala2022} and cutting stock \cite{montiel2023}, and the stochastic process of the algorithm has been described in a tutorial paper \cite{odili2022sci}. In the sources reviewed for this report (the 15 papers listed in Table~\ref{tab:timeline} and the course introduction), we did not find an ablation or a parameter-sensitivity analysis of an ABO variant, and the experimental protocols (number of runs, evaluation budget, statistical tests) differ between papers. The ABO position update is also written with a division by $\lambda$ in the original papers while a public re-implementation \cite{mql5abo} multiplies by $\lambda$ (Section~\ref{sec:abo-analysis}). This report addresses these points for one ABO variant, IABO.
+
+\paragraph{Research questions.} We study four questions. \textbf{RQ1}: how do the different readings of ABO's update rule behave, and is there a systematic bias? \textbf{RQ2}: can ABO's exploration--exploitation balance be improved with simple, well-motivated modifications while keeping its structure (herd best + personal best) and cost? \textbf{RQ3}: is the improvement statistically significant against ABO and against well-known recent optimisers under the same evaluation budget, on standard, shifted, rotated, high-dimensional and constrained problems? \textbf{RQ4}: which components of IABO are responsible for the improvement over ABO, and how sensitive is IABO to its parameters?
+
+\paragraph{Scope of the contribution.} IABO is built from components that exist elsewhere. Its contraction rule has the form of the encircling move of GWO and WOA \cite{gwo2014,woa2016}; opposition-based learning comes from \cite{tizhoosh2005,rahnamayan2008}; L\'evy flights were used in ABO in CLABO \cite{igiri2018}. Two web searches (29 November 2026) for ABO variants with opposition-based learning, L\'evy flight and adaptive parameters returned CLABO/CABO \cite{igiri2018}, a modified ABO for battery storage \cite{singh2020} and the ABO/group-teaching hybrid \cite{bala2022}; none of the returned results described opposition-based initialisation or time-varying leader weights in ABO. Scopus and Web of Science were not searched, so prior work of this kind may exist. What this report adds is (1) the comparison of two readings of ABO's position update, (2) the specific combination of components on ABO's herd-best/personal-best structure, (3) an evaluation with equal budget, 30 runs, shifted, rotated, high-dimensional and constrained problems, non-parametric tests, an ablation and a sensitivity analysis, and (4) the code and raw results.
+
+\section{Background and Related Work}\label{sec:related}
+\subsection{Metaheuristics and the exploration--exploitation trade-off}
+Population-based metaheuristics keep a set of candidate solutions and iteratively update them using information from the individual (own experience) and from the group (best-known positions). Two forces determine their behaviour: \emph{exploration}, the discovery of new regions of the search space, and \emph{exploitation}, the refinement of promising regions \cite{crepinsek2013}. Too much exploitation leads to premature convergence to a local optimum, too much exploration slows convergence. Most algorithms schedule this balance, e.g.\ by decreasing an inertia weight in PSO \cite{shi1998} or a control parameter $a$ in GWO and WOA \cite{gwo2014,woa2016}. The No-Free-Lunch theorems \cite{nfl1997} state that no algorithm is best on all problems, so a new method must be judged on a broad, well-designed set of problems with sound statistics \cite{derrac2011,garcia2010}.
+
+\subsection{African Buffalo Optimization}
+In ABO each individual (buffalo) $k$ has a position $w_k$ and an exploitation move $m_k$. The herd keeps the best position found by the whole herd, $bg$, and each buffalo keeps its own best position $bp_k$. With learning factors $lp_1,lp_2$ and random numbers $r_1,r_2\sim U(0,1)$ the descriptions of ABO we read define
+\begin{align}
+m_k^{t+1} &= m_k^{t} + lp_1 r_1 (bg - w_k^{t}) + lp_2 r_2 (bp_k - w_k^{t}), \label{eq:abo-m}\\
+w_k^{t+1} &= (w_k^{t}+m_k^{t+1})/\lambda, \label{eq:abo-w}
+\end{align}
+where Eq.~\eqref{eq:abo-m} adds the pull towards the herd best (cooperation, the \emph{maaa} call) and towards the personal best (memory) and Eq.~\eqref{eq:abo-w} produces the new position (the \emph{waaa} call, exploration). Here $\lambda=0.5$ is used; this value was not checked against the original papers (Section~\ref{sec:abo-analysis}). Algorithm~\ref{alg:abo} summarises the procedure.
+\begin{algorithm}[H]\caption{ABO (as re-implemented here)}\label{alg:abo}
+\begin{algorithmic}[1]
+\State Initialise positions $w_k$ uniformly in $[lb,ub]^D$ and moves $m_k$; evaluate; set $bp_k\gets w_k$, $bg\gets$ best $w_k$
+\For{$t=1,\dots,T-1$}
+  \For{each buffalo $k$}
+    \State update $m_k$ with Eq.~\eqref{eq:abo-m}; update $w_k$ with Eq.~\eqref{eq:abo-w}; clip $w_k$ to $[lb,ub]$
+    \State evaluate $f(w_k)$; if $f(w_k)<f(bp_k)$ then $bp_k\gets w_k$
+  \EndFor
+  \State $bg\gets\arg\min_k f(bp_k)$ if it improves the herd best
+\EndFor
+\State \Return $bg$
+\end{algorithmic}\end{algorithm}
+Because the exploitation term is a PSO-like attraction towards two best positions without inertia, and the position is a scaled version of $w+m$, the behaviour of ABO is sensitive to $lp_1,lp_2,\lambda$ and to the initial population.
+
+\subsection{Development of ABO in the literature}
+Table~\ref{tab:timeline} summarises the main stages in the literature, in chronological order. The first papers introduced the algorithm and tested it on a travelling salesman instance and on numerical functions \cite{odili2015abo,odili2015num,odili2015new}; the following papers evaluated it on TSPLIB instances \cite{odili2016tsp,odili2016abo}, compared it in a combinatorial benchmark with other swarm methods \cite{odili2017comp} and showed that it can tune the PID controller of an automatic voltage regulator \cite{odili2017pid}. Igiri et al.\ \cite{igiri2018} proposed two improved versions (CABO and CLABO) using a chaotic map and chaotic L\'evy flights to increase search diversity; a modified ABO was used for battery energy storage integration in distribution networks \cite{singh2020}, and ABO was used for collision avoidance in electric fish \cite{odili2020fish} and compared on asymmetric TSP \cite{odili2021atsp}. More recent work used it to train probabilistic neural networks for classification \cite{alweshah2022}, combined it with group teaching optimisation for clustering in wireless sensor networks \cite{bala2022}, and applied it to one-dimensional cutting stock \cite{montiel2023}. Odili et al.\ also published a tutorial on the stochastic process of ABO \cite{odili2022sci}.
+
+\begin{table}[H]\centering\small\caption{Chronology of the main ABO literature used in this study.}\label{tab:timeline}
+\begin{tabular}{@{}lp{3.3cm}p{8.2cm}@{}}\toprule
+Year & Reference & Main contribution\\\midrule
+2015 & \cite{odili2015abo} & Introduction of ABO; test on a travelling-salesman instance\\
+2015 & \cite{odili2015num,odili2015new} & Numerical benchmark functions; first description as a new metaheuristic\\
+2016 & \cite{odili2016tsp,odili2016abo} & TSPLIB (symmetric and asymmetric) instances; extended presentation\\
+2017 & \cite{odili2017comp} & Comparison with GA, PSO, ACO and other swarm methods on combinatorial problems\\
+2017 & \cite{odili2017pid} & PID tuning for an automatic voltage regulator\\
+2018 & \cite{igiri2018} & Improved ABO with chaotic map and chaotic L\'evy flight (CABO, CLABO)\\
+2020 & \cite{singh2020} & Modified ABO for battery energy-storage integration in distribution networks\\
+2020 & \cite{odili2020fish} & Collision avoidance in a simulated electric-fish problem\\
+2021 & \cite{odili2021atsp} & Comparative analysis on asymmetric TSP\\
+2022 & \cite{alweshah2022} & ABO for training probabilistic neural networks (classification)\\
+2022 & \cite{odili2022sci} & Stochastic-process description and tutorial of ABO\\
+2022 & \cite{bala2022} & Hybrid with group-teaching optimisation, WSN clustering\\
+2023 & \cite{montiel2023} & One-dimensional cutting stock problem\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Observations that determine the protocol}
+The applications in Table~\ref{tab:timeline} cover continuous functions, graphs, control, energy and learning problems, so a result on one class does not transfer to another. For image segmentation/thresholding we found no ABO study in the sources reviewed, and it is not evaluated here. The variants of Igiri et al.\ \cite{igiri2018}, Singh et al.\ \cite{singh2020} and Balamurugan et al.\ \cite{bala2022} change several components at once, and in the abstracts and summaries we read no ablation is reported. Nine of the 13 classical functions (F1--F4, F6, F7, F9--F11) have their optimum at the origin, and methods that contract towards the origin can benefit from this \cite{salomon1996}. The protocol of this report follows from these observations: same evaluation budget for all methods, 30 independent runs, mean, standard deviation, median and range, Wilcoxon and Friedman tests \cite{derrac2011}, shifted and rotated versions of the functions, and an ablation.
+
+\section{Analysis of the original ABO update rule}\label{sec:abo-analysis}
+\subsection{Two readings of the position update}
+The descriptions of ABO we read write Eq.~\eqref{eq:abo-w} with a division by $\lambda$, while the public re-implementation \cite{mql5abo} multiplies by $\lambda$. Both readings were tested, with the learning factors drawn as $lp_1r_1$, $lp_2r_2$ ($r\sim U(0,1)$), on F1, F9 and F10 with 30 runs (Table~\ref{tab:repro}). Dividing by $\lambda=0.5$ doubles the position at every step, positions saturate at the bounds, and the F1 mean error is $5.6\times10^4$. Multiplying contracts the positions; the F1 mean error is $309$ with $\lambda=0.5$ and $68$ with $\lambda=0.3$. The ``ABO'' baseline of this report uses the multiplicative reading with $\lambda=0.5$, $lp_1=0.6$ and $lp_2=0.4$. These values were chosen here and were not compared with the original papers, whose full texts were not available to us. Table~\ref{tab:repro} is therefore not a numerical reproduction of any published table. The TSP experiments of \cite{odili2015abo,odili2016tsp} (TSPLIB data, discrete operators) were not run.
+
+\begin{table}[H]\centering\small
+\caption{ABO variants, mean $\pm$ std of the error over 30 runs ($D=30$, 15\,000 evaluations).}\label{tab:repro}
+\begin{tabular}{llll}\toprule Setting & F1 & F9 & F10\\\midrule
+$\lambda$=0.5 multiply ($lp_1$=.6,$lp_2$=.4) & 309$\pm$125 & 151$\pm$21 & 5.19$\pm$0.46\\
+$\lambda$=0.5 divide & 5.64e4$\pm$7.7e3 & 423$\pm$24 & 19.96$\pm$0.01\\
+$\lambda$=0.7 multiply ($lp_1$=.7,$lp_2$=.5) & 561$\pm$221 & 113$\pm$28 & 6.99$\pm$0.58\\
+$\lambda$=0.3 multiply ($lp_1$=.7,$lp_2$=.5) & 68.3$\pm$24.4 & 37.8$\pm$13.1 & 3.34$\pm$0.30\\\bottomrule\end{tabular}\end{table}
+
+\subsection{Sensitivity to the position of the optimum}
+The multiplicative rule $w\leftarrow\lambda(w+m)$ scales \emph{absolute} coordinates, not distances to the attractors $bg$ and $bp$. We therefore expect it to behave differently when the optimum is not at the origin. Our experiments support this: when the optimum of F1 is shifted, the mean error of ABO rises from $3.2\times10^{2}$ to $4.8\times10^{3}$ (a factor 15), for F11 from $3.8$ to $46$, and for F5 from $8.3\times10^3$ to $1.5\times10^6$ (Section~\ref{sec:results}). The mean error of WOA on F1 rises from $2.1\times10^{-79}$ to $5.3\times10^{3}$ after the shift. The shift also moves the optimum relative to the search bounds, so these experiments do not isolate the contraction rule; a test with an origin-centred function and shifted bounds was not run. All comparisons in this report use the standard, shifted and rotated versions of the functions because of this result.
+
+\section{Proposed method: IABO}\label{sec:iabo}
+\subsection{Design rationale}
+The analysis above and the convergence curves of ABO (Section~\ref{sec:results}) suggest four weaknesses: (a) the move $m$ accumulates attraction terms without inertia or limit, and the position rule contracts absolute coordinates; (b) $lp_1$ and $lp_2$ are fixed, so the balance between following the herd and trusting own experience does not change during the run; (c) a random initial population can be poor; and (d) a buffalo that stops improving keeps wasting evaluations. IABO addresses each of them with a small modification and keeps the cost per iteration of ABO. Each modification can be switched off, which makes the ablation study of Section~\ref{sec:ablation} possible.
+
+\subsection{Adaptive leader-guided contraction}
+At iteration $t$ of $T$ each buffalo builds two candidate positions, one around the herd best and one around its own best:
+\begin{equation}\label{eq:iabo-cand}
+X_{L}= L - A\odot\lvert C\odot L - w\rvert,\qquad L\in\{bg,\,bp\},
+\end{equation}
+with element-wise random vectors $A=a(t)(2r-1)$, $C=2r'$ ($r,r'\sim U(0,1)^D$) and amplitude $a(t)=2(1-t/T)^{p}$. The new position is the weighted combination
+\begin{equation}\label{eq:iabo-w}
+w^{t+1}=lp_1(t)\,X_{bg}+lp_2(t)\,X_{bp},\qquad lp_1(t)=lp_1(0)+\bigl(lp_1(T)-lp_1(0)\bigr)\tfrac{t}{T},\quad lp_2(t)=1-lp_1(t).
+\end{equation}
+Early in the run $a(t)$ is large, $\lvert A\rvert$ can exceed 1 and candidates are thrown far from the leaders (exploration); late in the run $a(t)\to0$ and candidates collapse onto the leaders (exploitation). The herd weight $lp_1(t)$ grows from $0.5$ to $0.9$, so that the agents trust their own memory early (diversity) and the herd late (convergence). In contrast to Eq.~\eqref{eq:abo-w}, the new position depends on the distance to the leaders and not on the absolute coordinates. Eq.~\eqref{eq:iabo-cand} has the form of the encircling move of GWO and WOA \cite{gwo2014,woa2016}. IABO uses ABO's herd best and personal best as the two leaders (GWO uses three ranked wolves), combines the two candidates with time-varying weights, and adds the components below.
+
+\subsection{Further components}
+\begin{itemize}
+\item \textbf{Opposition-based initialisation (OBL).} For the random population $\{w_k\}$ the opposite points $lb+ub-w_k$ are evaluated and the best $N$ of the $2N$ points form the initial population \cite{tizhoosh2005,rahnamayan2008}. The extra $N$ evaluations are counted in the budget.
+\item \textbf{Greedy selection.} A buffalo moves to the new position only if its fitness improves; the personal and herd bests are updated as in ABO.
+\item \textbf{L\'evy escape.} If the personal best of a buffalo has not improved for $S=10$ iterations, the buffalo is re-sampled around the herd best,
+$w\leftarrow bg+0.1\,(1-t/T)^2\,(ub-lb)\odot \mathrm{L\acute{e}vy}(\beta{=}1.5)\cdot u$, $u\sim U(0,1)$, with the L\'evy steps generated by Mantegna's algorithm \cite{mantegna1994}. Heavy-tailed steps allow rare long jumps to escape local optima while most steps remain local, and the scale decays with time.
+\end{itemize}
+
+\begin{algorithm}[H]\caption{IABO}\label{alg:iabo}
+\begin{algorithmic}[1]
+\State Initialise $N$ random positions; \textbf{(OBL)} add opposite points and keep the best $N$; evaluate; set $bp_k$, $bg$
+\While{evaluations $<$ budget}
+  \State $a\gets 2(1-t/T)^p$; $lp_1\gets lp_1(0)+(lp_1(T)-lp_1(0))\,t/T$; $lp_2\gets 1-lp_1$
+  \For{each buffalo $k$}
+     \State $X_{bg}\gets bg-A|C\,bg-w_k|$;\; $X_{bp}\gets bp_k-A'|C'\,bp_k-w_k|$;\; $w_k'\gets lp_1X_{bg}+lp_2X_{bp}$ \hfill (Eqs.~\ref{eq:iabo-cand}--\ref{eq:iabo-w})
+     \If{stagnation counter of $k\ge S$} \State \textbf{(L\'evy)} re-sample $w_k'$ around $bg$ with a decaying L\'evy step; reset counter \EndIf
+  \EndFor
+  \State clip to $[lb,ub]$; evaluate; \textbf{(greedy)} accept $w_k'$ only if $f(w_k')<f(w_k)$
+  \State update $bp_k$, stagnation counters and $bg$; $t\gets t+1$
+\EndWhile
+\State \Return $bg$
+\end{algorithmic}\end{algorithm}
+
+\subsection{Parameters, complexity and budget}
+IABO has four parameters: the decay exponent $p$ (default $1.5$), the stagnation limit $S$ ($10$), the initial herd weight $lp_1(0)$ ($0.5$, with $lp_1(T)=0.9$), and the population size $N$ ($30$ in all experiments). The defaults were set by hand after trial runs with 6 seeds on F1, F5 and F8--F12 (standard and shifted), which are also test functions of Section~\ref{sec:results}; no per-function tuning was done. Section~\ref{sec:sens} gives the sensitivity of the results to the four parameters. The cost per iteration is $O(ND)$ plus $N$ function evaluations, i.e.\ the same order as ABO, PSO and GWO, and the measured run time is about 1.6 times that of ABO (Section~\ref{sec:runtime}). The total evaluation budget is exactly $N\times T$ for all methods, with the $N$ extra evaluations of OBL taken from IABO's own budget.
+
+\section{Experimental methodology}\label{sec:setup}
+\subsection{Benchmark problems}
+\textbf{Classical functions.} We use the 13 functions F1--F13 of Yao et al.\ \cite{yao1999} (Table~\ref{tab:bench}); F1--F7 are unimodal and F8--F13 multimodal with many local optima. \textbf{Shifted versions.} To expose a possible bias towards the origin each function is also evaluated as $f(x-o)$ with a fixed shift vector $o=0.3\,u$, $u\sim U(lb,ub)^D$. \textbf{Rotated and shifted functions.} Five functions (high-conditioned ellipsoid, Rosenbrock, Rastrigin, Ackley, Griewank) are additionally rotated, $f\bigl(M(x-o)\bigr)$ with a fixed random orthogonal matrix $M$, which makes them non-separable and removes alignment with the coordinate axes \cite{salomon1996}. \textbf{Dimension.} The main experiments use $D=30$; scalability is tested at $D=10,50,100$ on six shifted functions (F1, F5, F9, F10, F11, F12). \textbf{Engineering problems.} Three classical constrained design problems are solved with a static penalty on normalised constraint violations: tension/compression spring (3 variables, 4 constraints), pressure vessel (4 variables, 4 constraints) and welded beam (4 variables, 7 constraints) \cite{coello2000,ragsdell1976,sandgren1990}; formulations are given in Appendix~\ref{app:eng}.
+
+\begin{table}[H]\centering\scriptsize\caption{Classical benchmark functions (UM = unimodal, MM = multimodal), $D=30$.}\label{tab:bench}
+\begin{tabular}{@{}llp{7.2cm}cc@{}}\toprule
+Id & Name & Definition & Range & $f_{\min}$\\\midrule
+F1 & Sphere & $\sum_i x_i^2$ & $[-100,100]$ & 0\\
+F2 & Schwefel 2.22 & $\sum_i|x_i|+\prod_i|x_i|$ & $[-10,10]$ & 0\\
+F3 & Schwefel 1.2 & $\sum_i\bigl(\sum_{j\le i}x_j\bigr)^2$ & $[-100,100]$ & 0\\
+F4 & Schwefel 2.21 & $\max_i|x_i|$ & $[-100,100]$ & 0\\
+F5 & Rosenbrock & $\sum_{i}\,[100(x_{i+1}-x_i^2)^2+(x_i-1)^2]$ & $[-30,30]$ & 0\\
+F6 & Step & $\sum_i(\lfloor x_i+0.5\rfloor)^2$ & $[-100,100]$ & 0\\
+F7 & Noisy quartic & $\sum_i i\,x_i^4+\mathrm{rand}[0,1)$ & $[-1.28,1.28]$ & 0\\
+F8 & Schwefel 2.26 & $\sum_i -x_i\sin\sqrt{|x_i|}$ & $[-500,500]$ & $-12569.5$\\
+F9 & Rastrigin & $\sum_i[x_i^2-10\cos(2\pi x_i)+10]$ & $[-5.12,5.12]$ & 0\\
+F10 & Ackley & $-20e^{-0.2\sqrt{\frac1D\sum x_i^2}}-e^{\frac1D\sum\cos2\pi x_i}+20+e$ & $[-32,32]$ & 0\\
+F11 & Griewank & $\frac1{4000}\sum x_i^2-\prod\cos\frac{x_i}{\sqrt i}+1$ & $[-600,600]$ & 0\\
+F12 & Penalised 1 & $\frac{\pi}{D}\{10\sin^2\pi y_1+\sum(y_i-1)^2[1+10\sin^2\pi y_{i+1}]+(y_D-1)^2\}+\sum u(x_i,10,100,4)$ & $[-50,50]$ & 0\\
+F13 & Penalised 2 & $0.1\{\sin^23\pi x_1+\sum(x_i-1)^2[1+\sin^23\pi x_{i+1}]+(x_D-1)^2[1+\sin^22\pi x_D]\}+\sum u(x_i,5,100,4)$ & $[-50,50]$ & 0\\\bottomrule
+\end{tabular}\\[2pt]\scriptsize $y_i=1+(x_i+1)/4$; $u(x,a,k,m)=k(x-a)^m$ if $x>a$, $0$ if $|x|\le a$, $k(-x-a)^m$ if $x<-a$. Errors are measured to $f_{\min}$.\end{table}
+
+\subsection{Compared algorithms and parameters}
+IABO is compared with ABO (Section~\ref{sec:abo-analysis}), PSO with linearly decreasing inertia \cite{kennedy1995,shi1998}, GWO \cite{gwo2014}, WOA \cite{woa2016} and HHO \cite{hho2019}. PSO, GWO, WOA and HHO use their standard definitions and recommended parameters, with no problem-specific tuning (Table~\ref{tab:params}). All methods use the same population size and budget; HHO's evaluations are counted conservatively (an upper bound of its actual use is charged to its budget).
+\begin{table}[H]\centering\small\caption{Parameter settings. $N=30$, $T=500$ ($=15{,}000$ evaluations) for all algorithms.}\label{tab:params}
+\begin{tabular}{@{}ll@{}}\toprule Algorithm & Parameters\\\midrule
+ABO & $lp_1=0.6$, $lp_2=0.4$, $\lambda=0.5$ (multiplicative reading)\\
+IABO & $p=1.5$, $S=10$, $lp_1(0)=0.5\to lp_1(T)=0.9$, OBL, greedy selection, L\'evy ($\beta=1.5$)\\
+PSO & $c_1=c_2=2$, inertia $0.9\to0.4$, $v_{\max}=0.2(ub-lb)$\\
+GWO & $a$ decreasing linearly from 2 to 0\\
+WOA & $a$ from 2 to 0, spiral constant $b=1$\\
+HHO & escaping energy $E_0\in[-1,1]$ decreasing, L\'evy $\beta=1.5$\\\bottomrule\end{tabular}\end{table}
+
+\subsection{Protocol and statistics}
+Every (algorithm, function) pair is run 30 times independently with fixed seeds; the same seed stream is used for all algorithms on a given function. We report mean, standard deviation, median, best and worst error with respect to the known optimum (the full tables are in Appendix~\ref{app:tables}). Statistical analysis follows \cite{derrac2011,garcia2010}: (i) per function, two-sided Wilcoxon rank-sum tests between IABO and each other method with Holm's correction \cite{holm1979,wilcoxon1945}, summarised as wins/ties/losses (W/T/L, $\alpha=0.05$); (ii) over a set of functions, the Friedman test \cite{friedman1937} on mean errors and average ranks, followed by Holm-corrected Wilcoxon signed-rank tests with IABO as control. The experiments ran in Python (NumPy/SciPy) on a two-core cloud machine; the code is vectorised over the population. All scripts, seeds and raw results are in the accompanying repository.
+
+\section{Results}\label{sec:results}
+\subsection{Standard functions ($D=30$)}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) of the final error, standard functions, 30 runs.}\label{tab:std}
+\adjustbox{max width=\textwidth}{\input{table_standard.tex}}\end{table}
+IABO is significantly better than ABO on all 13 functions and than PSO on 12 (it is worse on F8). Against GWO the W/T/L is 2/8/3, against WOA 1/5/7 and against HHO 0/4/9 (many ties are functions where both reach the numerical optimum, e.g.\ F6). The Friedman test is significant ($\chi^2=44.35$, $p=2.0\times10^{-8}$); average ranks are HHO 1.85, WOA 2.23, GWO 2.96, IABO 3.27, PSO 5.08, ABO 5.62. In Holm-corrected post-hoc tests with IABO as control, ABO ($p=0.0012$) and PSO ($p=0.040$) are worse than IABO, HHO is better ($p=0.027$) and GWO and WOA are not significantly different ($p=1$, $0.185$). On these functions IABO ranks fourth. On F8 the mean errors are $5.2\times10^{3}$ for IABO, 156 for WOA and 0.78 for HHO; on F9 they are 8.15 for IABO and 0 for WOA and HHO. In Figure~\ref{fig:conv-std} the median error of IABO on F1 reaches $10^{-20}$ after about 290 iterations, that of WOA after about 160 and that of HHO after about 230.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{convergence_standard.pdf}\caption{Median convergence curves (30 runs) on six standard functions.}\label{fig:conv-std}\end{figure}
+
+\subsection{Shifted functions ($D=30$)}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) of the final error, shifted functions, 30 runs.}\label{tab:sh}
+\adjustbox{max width=\textwidth}{\input{table_shifted.tex}}\end{table}
+The ranking changes when the optimum is moved away from the origin (Table~\ref{tab:sh}, Figure~\ref{fig:conv-sh}). On F1 the mean error of WOA rises from $2.1\times10^{-79}$ to $5.3\times10^{3}$, that of HHO from $1.3\times10^{-20}$ to $1.1\times10^{3}$ and that of ABO from $3.2\times10^{2}$ to $4.8\times10^{3}$. IABO is significantly better than ABO, GWO, WOA and HHO on all 13 functions; against PSO it has 5 wins, 2 ties and 6 losses. The Friedman test gives $\chi^2=59.46$, $p=1.6\times10^{-11}$, with average ranks IABO 1.54, PSO 1.62, GWO 2.85, HHO 4.15, ABO 5.00 and WOA 5.85. The difference between IABO and PSO is not significant ($p=0.79$); all other post-hoc tests give $p=0.0012$.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{convergence_shifted.pdf}\caption{Median convergence curves (30 runs) on six shifted functions.}\label{fig:conv-sh}\end{figure}
+Figure~\ref{fig:box} shows the distribution of the final errors over the 30 runs.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{boxplot_shifted.pdf}\caption{Box plots of the final error over 30 runs, shifted functions (log scale).}\label{fig:box}\end{figure}
+
+\subsection{Rotated and shifted functions ($D=30$)}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) of the final error, rotated + shifted functions, 30 runs. Best mean in bold.}\label{tab:rot}
+\adjustbox{max width=\textwidth}{\input{table_rot.tex}}\end{table}
+Rotation makes the problems non-separable (Table~\ref{tab:rot}, Figure~\ref{fig:conv-rot}). IABO has the best mean on three of five functions (ellipsoid, Rosenbrock, Rastrigin) and PSO on Ackley and Griewank. Rank-sum W/T/L of IABO are 5/0/0 against ABO, WOA and HHO, 3/2/0 against GWO and 2/2/1 against PSO. The Friedman test is significant ($\chi^2=22.14$, $p=4.9\times10^{-4}$), with average ranks IABO 1.40, PSO 2.00, GWO 2.60, HHO 4.20, ABO 5.00, WOA 5.80. With only five functions the Holm-corrected signed-rank tests cannot reach significance (the smallest attainable two-sided $p$ for $n=5$ is $0.0625$), so for this suite we rely on the per-function rank-sum results.
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{convergence_rot.pdf}\caption{Median convergence on rotated + shifted functions.}\label{fig:conv-rot}\end{figure}
+
+\subsection{Overall ranking over all 31 instances}
+Pooling the 13 standard, 13 shifted and 5 rotated functions gives 31 problem instances (they are not fully independent, since standard and shifted versions share the same formula). The Friedman test is significant ($\chi^2=53.67$, $p=2.5\times10^{-10}$) and the average ranks are IABO 2.24, GWO 2.85, PSO 3.13, HHO 3.19, WOA 4.32, ABO 5.26 (Figure~\ref{fig:pooled}). IABO is significantly better than all others in Holm-corrected signed-rank tests (ABO $p=5\times10^{-9}$, GWO $3\times10^{-4}$, WOA $0.004$, HHO $0.008$, PSO $0.018$). This ranking depends on the composition of the suite: 18 of the 31 instances are shifted or rotated, where the average ranks of IABO are 1.54 and 1.40, while on the 13 origin-centred functions alone it is ranked 4th.
+\begin{figure}[H]\centering\includegraphics[width=0.6\textwidth]{pooled_rank.pdf}\caption{Average Friedman rank over the 31 instances.}\label{fig:pooled}\end{figure}
+
+\subsection{Scalability: $D=10$, $50$, $100$}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) error on six shifted functions, $D=10$.}\adjustbox{max width=\textwidth}{\input{table_scal_10.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) error on six shifted functions, $D=50$.}\adjustbox{max width=\textwidth}{\input{table_scal_50.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Mean (± std) error on six shifted functions, $D=100$.}\label{tab:d100}\adjustbox{max width=\textwidth}{\input{table_scal_100.tex}}\end{table}
+\begin{table}[H]\centering\small\caption{Average Friedman rank per dimension (six shifted functions, lower is better).}\label{tab:scalrank}\adjustbox{max width=\textwidth}{\input{table_scal_rank.tex}}\end{table}
+Table~\ref{tab:scalrank} and Figure~\ref{fig:scal} show how the ranks change with dimension. At $D=10$ PSO is better (average rank 1.50 vs.\ 2.00 for IABO; IABO wins on one function and loses on five against PSO by rank-sum), but the advantage of IABO grows with dimension: it is ranked first at $D=50$ (1.33) and $D=100$ (1.17), where PSO's rank drops to 2.17 and 3.00 and PSO breaks down on F12 ($7\times10^6$ vs.\ $5\times10^2$ for IABO at $D=100$). Pooling the 18 instances (Friedman $\chi^2=69.59$, $p=1.3\times10^{-13}$) gives ranks IABO 1.50, PSO 2.22, GWO 2.67, HHO 3.89, ABO 5.11, WOA 5.61; IABO is significantly better than ABO, GWO, WOA and HHO ($p=3.8\times10^{-5}$) but the difference to PSO is not significant after correction ($p=0.067$). The run time of all methods grows roughly linearly with $D$ (Table~\ref{tab:time}).
+\begin{figure}[H]\centering\includegraphics[width=0.85\textwidth]{scalability.pdf}\caption{Left: average rank versus dimension; right: mean run time versus dimension.}\label{fig:scal}\end{figure}
+\begin{table}[H]\centering\small\caption{Mean run time per run (s) versus dimension (15\,000 evaluations).}\label{tab:time}\adjustbox{max width=\textwidth}{\input{table_scal_time.tex}}\end{table}
+
+\subsection{Constrained engineering design problems}
+\begin{table}[H]\centering\scriptsize\caption{Penalised objective value over 30 runs (best, mean, worst, std); best per row in bold. Lower is better.}\label{tab:eng}\adjustbox{max width=\textwidth}{\input{table_eng.tex}}\end{table}
+Table~\ref{tab:eng} and Figure~\ref{fig:conv-eng} give the results on the three engineering problems (all objective values are for the penalised problem, so values near the best-known objective indicate feasible solutions). IABO and PSO find solutions very close to the best known for the spring (best 0.012672 and 0.012666 vs.\ the best-known 0.012665) and welded beam problems (best 1.7252 and 1.72485 vs.\ 1.724852). For the pressure vessel we treat the shell and head thicknesses as continuous, so the objective can go below the often-cited value 6059.7 obtained with discrete thicknesses; the best runs of IABO, PSO and GWO reach 5885.7, 5885.3 and 5892.1; these values were not compared with published continuous-variable solutions. GWO has the best \emph{mean} on all three problems, but the rank-sum differences between IABO and GWO are not significant on any of them (W/T/L 0/3/0); IABO has the second best average rank (2.33) after GWO (1.00), followed by PSO (2.67), HHO (4.00), ABO (5.33) and WOA (5.67), and it is significantly better than ABO, WOA and HHO on all three problems. In the welded-beam problem IABO has a smaller standard deviation than PSO (0.010 vs.\ 0.046) and a better mean (rank-sum $p=5\times10^{-7}$ before correction; the only significant win against PSO on this suite).
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{convergence_eng.pdf}\caption{Median best penalised objective on the three engineering problems.}\label{fig:conv-eng}\end{figure}
+
+\subsection{Ablation study}\label{sec:ablation}
+To find which components cause the improvement, four variants of IABO are run with one component removed: without OBL, without the adaptive contraction (falling back to ABO's momentum rule), without greedy selection and without the L\'evy escape. The study is performed on both the standard (13 functions) and the shifted (13 functions) suite (Table~\ref{tab:abl-sh}, Figure~\ref{fig:abl}; the standard-suite means are in Appendix~\ref{app:tables}).
+\begin{table}[H]\centering\scriptsize\caption{Ablation on shifted functions: mean error over 30 runs, best in bold.}\label{tab:abl-sh}\adjustbox{max width=\textwidth}{\input{table_abl_sh.tex}}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=0.65\textwidth]{ablation_both.pdf}\caption{Average rank of IABO variants on the standard and shifted suites.}\label{fig:abl}\end{figure}
+\textbf{Standard suite:} average ranks full 2.54, w/o OBL 2.65, w/o adaptive 4.69, w/o greedy 2.19, w/o L\'evy 2.92 (Friedman $p=3\times10^{-4}$); no single variant differs significantly from the full model after Holm's correction (adaptive $p=0.054$, others $p\ge0.39$). \textbf{Shifted suite:} full 2.38, w/o OBL 2.00, w/o adaptive 4.15, w/o greedy 2.00, w/o L\'evy 4.46 (Friedman $p=4\times10^{-6}$); removing the adaptive contraction ($p=0.040$) or the L\'evy escape ($p=0.001$) significantly worsens results, while removing OBL or greedy selection does not ($p=0.34$). \textbf{Pooled (26 instances):} adaptive $p=0.0014$, L\'evy $p=0.0006$, OBL $p=0.62$, greedy $p=0.069$. The L\'evy escape matters most when the optimum is away from the origin, because stagnated agents are re-sampled around the herd best with heavy-tailed steps; on origin-centred functions it hardly changes the outcome. The pooled mean ranks of the variants without OBL and without greedy selection are 2.33 and 2.10, against 2.46 for the full IABO, so on these 26 instances neither component improved the results. The main experiments use the full IABO because its components were fixed before the ablation was run.
+
+\subsection{Parameter sensitivity}\label{sec:sens}
+Each parameter of IABO is varied over five values while the others stay at their defaults (shifted F1, F5, F9, F10, F11, F12, $D=30$, 30 runs, 15\,000 evaluations; for the population size the number of iterations is $15{,}000/N$). Table~\ref{tab:sens} gives the average ranks of the five values and the Friedman $p$-value; Figure~\ref{fig:sens} shows the error relative to the default setting for every function.
+\begin{table}[H]\centering\small\caption{Average rank of the five tested values per parameter (default marked *; lower is better). Tested values: $N\in\{10,20,30,50,100\}$; $p\in\{0.5,1,1.5,2,3\}$; $S\in\{3,5,10,20,50\}$; $lp_1(0)\in\{0.2,0.35,0.5,0.65,0.8\}$ with $lp_1(T)=\min(0.95,lp_1(0)+0.4)$. Columns $v_1,\dots,v_5$ follow this order.}\label{tab:sens}\adjustbox{max width=\textwidth}{\input{table_sens.tex}}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{sensitivity.pdf}\caption{Sensitivity of IABO: log$_{10}$ of the mean error divided by the error at the default value, per function (below 0 = better than default).}\label{fig:sens}\end{figure}
+The results show that (i) the population size is the most influential parameter: under a fixed budget smaller populations (more iterations) work better here, and $N=10$ or $20$ would give better results than the default $N=30$ (average rank 1.33 and 2.00 vs.\ 2.67), while $N=100$ has the highest average rank (5.00); (ii) the decay exponent has its lowest average rank at $p=1.5$ (1.67), followed by $p=1$ (2.00); (iii) the stagnation limit is better small ($S=5$, rank 1.83) than large ($S=50$, rank 4.50), in line with the importance of the L\'evy escape; and (iv) the initial herd weight has no significant effect (Friedman $p=0.79$). Each Friedman test uses six functions and has low power. All algorithms in the main comparison use $N=30$; for IABO, $N=10$ and $N=20$ gave lower average ranks than $N=30$ (1.33 and 2.00 vs.\ 2.67), and the other algorithms were not run with other population sizes.
+
+\subsection{Run time and complexity}\label{sec:runtime}
+Table~\ref{tab:runtime} gives the mean run time of one run ($D=30$, 15\,000 evaluations, vectorised code). IABO takes $0.069$\,s, about 1.6 times ABO ($0.042$\,s) because of the two candidate positions per buffalo, and is comparable to GWO ($0.078$\,s) and faster than WOA ($0.128$\,s) and HHO ($0.239$\,s), whose per-individual loops are not vectorised. All methods use the same number of evaluations, so the differences in Table~\ref{tab:runtime} come from the update rules.
+\begin{table}[H]\centering\small\caption{Mean run time per run (s), standard functions, $D=30$.}\label{tab:runtime}\adjustbox{max width=\textwidth}{\input{table_runtime.tex}}\end{table}
+
+\section{Discussion}\label{sec:discussion}
+\textbf{ABO update rule (RQ1).} The F1 mean error of ABO is $5.6\times10^4$ with the division by $\lambda$ and $3.1\times10^2$ with the multiplication, and with the multiplication it rises to $4.8\times10^3$ when the optimum is shifted. A comparison with ABO has to state which reading is used.
+
+\textbf{IABO against ABO (RQ2, RQ3).} The mean error of IABO was significantly lower than that of ABO on the 13 standard, 13 shifted and 5 rotated instances, on all 18 instances of the scalability study and on all three engineering problems (Holm-corrected rank-sum tests).
+
+\textbf{IABO against the other methods (RQ3).} The ranking depends on the suite. On the 13 standard functions the average ranks are HHO 1.85, WOA 2.23, GWO 2.96 and IABO 3.27 (HHO better than IABO, $p=0.027$; GWO and WOA not significantly different). On the 13 shifted functions IABO (1.54) and PSO (1.62) are not significantly different ($p=0.79$) and both are ahead of GWO (2.85). On the 5 rotated functions IABO has rank 1.40 and PSO 2.00, but five functions cannot give a signed-rank $p$ below 0.0625. At $D=10$ PSO is ahead (1.50 vs.\ 2.00); at $D=50$ and $D=100$ IABO is first (1.33 and 1.17). On the engineering problems GWO has the lowest mean on all three (rank 1.00, IABO 2.33) without significant differences to IABO. Over all 31 instances IABO has the lowest average rank (2.24); 18 of these 31 instances are shifted or rotated.
+
+\textbf{Components and parameters (RQ4).} Removing the adaptive contraction or the L\'evy escape worsened the results (pooled Holm $p=0.0014$ and $0.0006$); removing OBL ($p=0.62$) or greedy selection ($p=0.069$) did not. In the sensitivity study the population size had the largest effect (average ranks 1.33, 2.00, 2.67, 4.00, 5.00 for $N=10,20,30,50,100$), and $lp_1(0)$ had none (Friedman $p=0.79$).
+
+\textbf{Possible explanation, not tested.} The IABO update depends on the distance to the leaders, whereas ABO's multiplicative update scales absolute coordinates. This could explain why the gap between IABO and ABO is larger on shifted problems, but no experiment isolated it.
+
+\section{Limitations and threats to validity}\label{sec:limits}
+\begin{itemize}
+\item \textbf{ABO baseline.} The values $lp_1=0.6$, $lp_2=0.4$, $\lambda=0.5$ were chosen here and not checked against the original papers or their code; the TSP and numerical results of \cite{odili2015abo,odili2016tsp} were not reproduced.
+\item \textbf{Literature.} The full texts of the 15 papers were not read. Statements about their experimental design rest on the course introduction and on abstracts and search snippets and need to be checked. The search for prior ABO variants used two web queries; Scopus and Web of Science were not searched.
+\item \textbf{Parameter selection.} The IABO defaults were set after 6-seed trial runs on F1, F5 and F8--F12, which are also test functions. PSO, GWO, WOA and HHO use standard settings without tuning and were run only with $N=30$, while $N=10$ and $N=20$ gave IABO lower ranks than $N=30$ on six shifted functions.
+\item \textbf{Benchmarks.} The study uses 13 classical functions, 5 rotated functions (one fixed rotation matrix) and one shift vector ($0.3$ of the range). No CEC suite was used. The scalability study covers six shifted functions, and rotated functions were run only at $D=30$. The pooled ranking counts the standard and shifted versions of the same formula as separate instances.
+\item \textbf{Budget and constraints.} All runs use 15\,000 evaluations. HHO is charged an upper bound of its evaluations. The engineering problems use a static penalty of $10^5$ on normalised violations, three problems in total, and continuous thicknesses for the pressure vessel.
+\item \textbf{Statistics.} The Friedman and signed-rank tests use 5 (rotated), 6 (sensitivity, per dimension), 13 or 31 functions; with $n=5$ the smallest attainable two-sided signed-rank $p$ is $0.0625$. Holm's correction was applied within each family of comparisons.
+\item \textbf{Not evaluated.} Image thresholding, TSP/discrete problems and real-world data sets.
+\end{itemize}
+
+\section{Conclusion}\label{sec:concl}
+IABO adds an adaptive leader-guided contraction, opposition-based initialisation, greedy selection and a L\'evy escape to ABO. With 30 runs and 15\,000 evaluations per run, IABO had a significantly lower mean error than ABO on all 31 benchmark instances and the lowest average rank over those instances (2.24; Holm-adjusted $p$ between $3\times10^{-4}$ and $0.018$ against GWO, WOA, HHO and PSO). It ranked fourth on the 13 standard functions, behind PSO at $D=10$, and behind GWO in mean value on the three engineering problems (no significant differences there). In the ablation the adaptive contraction and the L\'evy escape improved the results (pooled Holm $p=0.0014$ and $0.0006$); OBL and greedy selection did not ($p=0.62$ and $0.069$).
+
+Not done in this report: CEC benchmark suites, other evaluation budgets, tuning of the baselines, runs of all methods with $N=10$ and $N=20$, a variant of IABO without OBL and greedy selection, a discrete version for TSP, and the image thresholding problem outlined in the course introduction.
+
+\section*{Code and data availability}
+All code (algorithms, benchmarks, experiment and analysis scripts), seeds, raw results and the \LaTeX{} sources are in the accompanying repository (\texttt{abo-project}). The commands \texttt{python src/run\_experiments.py}, \texttt{python src/extra\_experiments.py}, \texttt{python src/analyze.py} and \texttt{python src/analyze\_extra.py} regenerate all tables and figures.
+
+\appendix
+\section{Engineering problem formulations}\label{app:eng}
+All problems are minimisation problems with constraints $g_j(x)\le0$ handled by the penalty $F(x)=f(x)+10^5\sum_j\max(0,\tilde g_j(x))$, where $\tilde g_j$ are the constraints normalised to $O(1)$.
+\paragraph{Tension/compression spring.} Variables: wire diameter $d\in[0.05,2]$, mean coil diameter $D\in[0.25,1.3]$, active coils $N\in[2,15]$. $f=(N+2)Dd^2$; $g_1=1-\frac{D^3N}{71785d^4}$, $g_2=\frac{4D^2-dD}{12566(Dd^3-d^4)}+\frac1{5108d^2}-1$, $g_3=1-\frac{140.45d}{D^2N}$, $g_4=\frac{D+d}{1.5}-1$. Best known $f\approx0.012665$.
+\paragraph{Pressure vessel.} Variables: shell thickness $T_s$, head thickness $T_h\in[0.0625,6.1875]$ (continuous), radius $R$ and length $L\in[10,200]$. $f=0.6224T_sRL+1.7781T_hR^2+3.1661T_s^2L+19.84T_s^2R$; $g_1=-T_s+0.0193R$, $g_2=-T_h+0.00954R$, $g_3=-\pi R^2L-\tfrac43\pi R^3+1296000$ (divided by $1.296\times10^6$), $g_4=L-240$ (divided by 240).
+\paragraph{Welded beam.} Variables $h\in[0.1,2]$, $l\in[0.1,10]$, $t\in[0.1,10]$, $b\in[0.1,2]$. $f=1.10471h^2l+0.04811tb(14+l)$; constraints on shear stress $\tau\le13600$, normal stress $\sigma\le30000$, end deflection $\delta\le0.25$, buckling load $P_c\ge P=6000$, $h\le b$, $h\ge0.125$ and $0.10471h^2+0.04811tb(14+l)\le5$ (with $L=14$, $E=30\times10^6$, $G=12\times10^6$). Best known $f\approx1.724852$.
+
+\section{Detailed result tables}\label{app:tables}
+\begin{table}[H]\centering\scriptsize\caption{Median error, standard functions.}\adjustbox{max width=\textwidth}{\input{table_median_standard.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Best (minimum) error over 30 runs, standard functions.}\adjustbox{max width=\textwidth}{\input{table_best_standard.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Worst (maximum) error over 30 runs, standard functions.}\adjustbox{max width=\textwidth}{\input{table_worst_standard.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Median error, shifted functions.}\adjustbox{max width=\textwidth}{\input{table_median_shifted.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Best error over 30 runs, shifted functions.}\adjustbox{max width=\textwidth}{\input{table_best_shifted.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Worst error over 30 runs, shifted functions.}\adjustbox{max width=\textwidth}{\input{table_worst_shifted.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Holm-adjusted Wilcoxon rank-sum $p$-values, IABO vs.\ baseline, standard functions; ($+$) IABO significantly better, ($-$) worse, ($\approx$) no significant difference.}\adjustbox{max width=\textwidth}{\input{table_pvals_standard.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Holm-adjusted Wilcoxon rank-sum $p$-values, IABO vs.\ baseline, shifted functions.}\adjustbox{max width=\textwidth}{\input{table_pvals_shifted.tex}}\end{table}
+\begin{table}[H]\centering\scriptsize\caption{Ablation on standard functions: mean error over 30 runs.}\adjustbox{max width=\textwidth}{\input{table_ablation.tex}}\end{table}
+\begin{figure}[H]\centering\includegraphics[width=\textwidth]{boxplot_standard.pdf}\caption{Box plots of the final error over 30 runs, standard functions (log scale).}\end{figure}
+
+\bibliographystyle{unsrtnat}\bibliography{references}
+\end{document}
